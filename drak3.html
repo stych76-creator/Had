@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Dračí zahrada</title>
+    <style>
+        body {
+            background: #2d5a27; /* Tmavší zelená okolí */
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 10px;
+            touch-action: none;
+            overflow: hidden;
+        }
+        #ui {
+            text-align: center;
+            margin-bottom: 10px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        canvas {
+            border: 8px solid #5d4037; /* Dřevěný rám */
+            background-color: #7cb342; /* Barva trávy */
+            background-image: radial-gradient(#8bc34a 1px, transparent 1px);
+            background-size: 20px 20px; /* Textura trávy */
+            max-width: 95vw;
+            max-height: 70vh;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        .info { font-size: 22px; font-weight: bold; color: #ffd700; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <div class="info">Úroveň: <span id="level">1</span> | Perly: <span id="score">0</span>/5</div>
+    <div class="hint">Veď draka trávou, vyhýbej se vodě!</div>
+</div>
+
+<canvas id="gameCanvas" width="400" height="400"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const scoreEl = document.getElementById("score");
+const levelEl = document.getElementById("level");
+
+const gridSize = 20;
+let score = 0;
+let level = 1;
+let dx = gridSize;
+let dy = 0;
+let foodX, foodY;
+let dragon = [{x: 100, y: 100}, {x: 80, y: 100}, {x: 60, y: 100}];
+let obstacles = [];
+let gameSpeed = 200; // ZPOMALENO (původně 120-150)
+let changingDirection = false;
+
+let touchStartX = 0;
+let touchStartY = 0;
+
+const levelMaps = [
+    [], 
+    [{x: 8, y: 5, w: 4, h: 4}], // Vodní plocha uprostřed
+    [{x: 0, y: 10, w: 12, h: 1}, {x: 15, y: 5, w: 1, h: 10}], 
+    [{x: 5, y: 5, w: 2, h: 2}, {x: 13, y: 5, w: 2, h: 2}, {x: 5, y: 13, w: 2, h: 2}, {x: 13, y: 13, w: 2, h: 2}],
+    [{x: 0, y: 0, w: 20, h: 1}, {x: 0, y: 19, w: 20, h: 1}], 
+    [{x: 10, y: 4, w: 1, h: 12}],
+    [{x: 4, y: 4, w: 4, h: 4}, {x: 12, y: 12, w: 4, h: 4}],
+    [{x: 2, y: 10, w: 16, h: 2}],
+    [{x: 5, y: 2, w: 1, h: 16}, {x: 15, y: 2, w: 1, h: 16}],
+    [{x: 2, y: 2, w: 16, h: 1}, {x: 2, y: 17, w: 16, h: 1}, {x: 2, y: 2, w: 1, h: 16}, {x: 17, y: 2, w: 1, h: 16}]
+];
+
+function initLevel() {
+    obstacles = [];
+    const map = levelMaps[level - 1];
+    if(map) {
+        map.forEach(rect => {
+            for(let i=0; i<rect.w; i++) {
+                for(let j=0; j<rect.h; j++) {
+                    obstacles.push({x: (rect.x + i) * gridSize, y: (rect.y + j) * gridSize});
+                }
+            }
+        });
+    }
+    createFood();
+}
+
+function main() {
+    if (didGameEnd()) {
+        alert("Drak se namočil nebo narazil! Zkus to znovu.");
+        location.reload();
+        return;
+    }
+
+    changingDirection = false;
+    setTimeout(function onTick() {
+        clearCanvas();
+        drawObstacles(); // Voda
+        drawFood();      // Perla
+        advanceDragon();
+        drawDragon();
+        main();
+    }, gameSpeed);
+}
+
+function clearCanvas() {
+    // Trávník
+    ctx.fillStyle = "#7cb342";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    // Jemná textura trávy (tečky)
+    ctx.fillStyle = "#689f38";
+    for(let i=0; i<canvas.width; i+=20) {
+        for(let j=0; j<canvas.height; j+=20) {
+            ctx.fillRect(i+5, j+5, 2, 2);
+        }
+    }
+}
+
+function drawDragon() {
+    dragon.forEach((part, index) => {
+        const isHead = index === 0;
+        ctx.fillStyle = isHead ? "#e53935" : "#fdd835";
+        ctx.strokeStyle = "#b71c1c";
+        
+        ctx.beginPath();
+        if(isHead) {
+            ctx.arc(part.x + 10, part.y + 10, 11, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.stroke();
+            // Oči
+            ctx.fillStyle = "white";
+            ctx.beginPath();
+            ctx.arc(part.x + 14, part.y + 7, 3, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.fillStyle = "black";
+            ctx.fillRect(part.x + 15, part.y + 6, 2, 2);
+        } else {
+            ctx.roundRect(part.x + 2, part.y + 2, gridSize - 4, gridSize - 4, 8);
+            ctx.fill();
+            ctx.stroke();
+        }
+    });
+}
+
+function advanceDragon() {
+    const head = { x: dragon[0].x + dx, y: dragon[0].y + dy };
+    dragon.unshift(head);
+    if (dragon[0].x === foodX && dragon[0].y === foodY) {
+        score += 1;
+        scoreEl.innerHTML = score;
+        if (score >= 5) nextLevel();
+        createFood();
+    } else {
+        dragon.pop();
+    }
+}
+
+function nextLevel() {
+    if (level < 10) {
+        level++;
+        score = 0;
+        gameSpeed = Math.max(100, gameSpeed - 10); // Mírné zrychlení, ale stále pomalejší
+        levelEl.innerHTML = level;
+        scoreEl.innerHTML = score;
+        dragon = [{x: 100, y: 100}, {x: 80, y: 100}, {x: 60, y: 100}];
+        dx = gridSize; dy = 0;
+        initLevel();
+    } else {
+        alert("Gratuluji! Drak ovládl celou zahradu!");
+        location.reload();
+    }
+}
+
+function didGameEnd() {
+    if (dragon[0].x < 0 || dragon[0].x >= canvas.width || dragon[0].y < 0 || dragon[0].y >= canvas.height) return true;
+    for (let i = 4; i < dragon.length; i++) {
+        if (dragon[i].x === dragon[0].x && dragon[i].y === dragon[0].y) return true;
+    }
+    for (let obs of obstacles) {
+        if (dragon[0].x === obs.x && dragon[0].y === obs.y) return true;
+    }
+    return false;
+}
+
+function createFood() {
+    foodX = Math.floor(Math.random() * (canvas.width / gridSize)) * gridSize;
+    foodY = Math.floor(Math.random() * (canvas.height / gridSize)) * gridSize;
+    obstacles.forEach(obs => { if(foodX === obs.x && foodY === obs.y) createFood(); });
+}
+
+function drawFood() {
+    ctx.fillStyle = "#fff";
+    ctx.shadowBlur = 15;
+    ctx.shadowColor = "white";
+    ctx.beginPath();
+    ctx.arc(foodX + 10, foodY + 10, 8, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+}
+
+function drawObstacles() {
+    ctx.fillStyle = "#03a9f4"; // Barva vody
+    obstacles.forEach(obs => {
+        ctx.fillRect(obs.x, obs.y, gridSize, gridSize);
+        // Efekt vlnky
+        ctx.strokeStyle = "#b3e5fc";
+        ctx.beginPath();
+        ctx.moveTo(obs.x + 5, obs.y + 10);
+        ctx.lineTo(obs.x + 15, obs.y + 10);
+        ctx.stroke();
+    });
+}
+
+// TOUCH CONTROL
+document.addEventListener('touchstart', e => {
+    touchStartX = e.changedTouches[0].screenX;
+    touchStartY = e.changedTouches[0].screenY;
+}, false);
+
+document.addEventListener('touchend', e => {
+    if (changingDirection) return;
+    let xDiff = e.changedTouches[0].screenX - touchStartX;
+    let yDiff = e.changedTouches[0].screenY - touchStartY;
+    if (Math.abs(xDiff) > Math.abs(yDiff)) {
+        if (Math.abs(xDiff) > 20) {
+            if (xDiff > 0 && dx === 0) { dx = gridSize; dy = 0; }
+            else if (xDiff < 0 && dx === 0) { dx = -gridSize; dy = 0; }
+            changingDirection = true;
+        }
+    } else {
+        if (Math.abs(yDiff) > 20) {
+            if (yDiff > 0 && dy === 0) { dx = 0; dy = gridSize; }
+            else if (yDiff < 0 && dy === 0) { dx = 0; dy = -gridSize; }
+            changingDirection = true;
+        }
+    }
+}, false);
+
+document.addEventListener("keydown", e => {
+    if (changingDirection) return;
+    if (e.keyCode === 37 && dx === 0) { dx = -gridSize; dy = 0; }
+    if (e.keyCode === 38 && dy === 0) { dx = 0; dy = -gridSize; }
+    if (e.keyCode === 39 && dx === 0) { dx = gridSize; dy = 0; }
+    if (e.keyCode === 40 && dy === 0) { dx = 0; dy = gridSize; }
+    changingDirection = true;
+});
+
+initLevel();
+main();
+</script>
+</body>
+</html>
